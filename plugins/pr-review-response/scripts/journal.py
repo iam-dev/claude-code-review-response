@@ -145,3 +145,71 @@ def history(records: List[dict]) -> dict:
         e["attempt"] = e["result"] in ATTEMPT_RESULTS
     answered = sorted({e["item_id"] for e in entries if e["reply_published"]})
     return {"entries": entries, "answered": answered, "attempts": attempts}
+
+
+# ------------------------------------------------------------------ run state
+
+def run_state(records: List[dict], run_id: str) -> dict:
+    """{closed: terminal kind or None, ops: {op_id: last status}, manifest_digest}."""
+    mine = [r for r in records if r.get("run_id") == run_id]
+    closed = None
+    for r in mine:
+        if r.get("kind") in TERMINAL_RUN:
+            closed = r["kind"]
+    ops = {op_id: st["status"] for (rid, op_id), st in op_states(records).items() if rid == run_id}
+    digest = next((r.get("manifest_digest") for r in mine if r.get("manifest_digest")), None)
+    return {"closed": closed, "ops": ops, "manifest_digest": digest}
+
+
+# ---------------------------------------------------------------------- lock
+
+def lock_path(repo: str, pr: int) -> Path:
+    owner, name = repo.split("/", 1)
+    return git_safe.state_dir() / "locks" / f"{owner}__{name}" / f"pr-{int(pr)}.lock"
+
+
+def read_lock(repo: str, pr: int):
+    p = lock_path(repo, pr)
+    if not p.exists():
+        return None
+    try:
+        return json.loads(p.read_text())
+    except ValueError:
+        return {"corrupt": True}
+
+
+def lock(repo: str, pr: int):
+    """attempt_id if acquired, None if held. Never broken automatically."""
+    import socket
+    import time
+    import uuid
+    p = lock_path(repo, pr)
+    created_dir = not p.parent.exists()
+    git_safe.private_dir(p.parent)
+    if created_dir:
+        _fsync_dir(p.parent.parent)
+    attempt = uuid.uuid4().hex
+    try:
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return None
+    try:
+        os.write(fd, json.dumps({"pid": os.getpid(), "host": socket.gethostname(), "attempt_id": attempt,
+                                 "created_at": int(time.time())}).encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    _fsync_dir(p.parent)
+    return attempt
+
+
+def release(repo: str, pr: int, attempt_id: str) -> str:
+    cur = read_lock(repo, pr)
+    if cur is None:
+        return "absent"
+    if not attempt_id or cur.get("attempt_id") != attempt_id:
+        return "not_owner"
+    p = lock_path(repo, pr)
+    p.unlink()
+    _fsync_dir(p.parent)
+    return "ok"

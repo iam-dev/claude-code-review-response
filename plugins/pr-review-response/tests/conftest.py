@@ -107,6 +107,10 @@ class FakeGitHub:
         self.refs = {}       # ref name -> tag sha
         self.tags = {}       # tag sha -> message
         self.on_call = None  # hook(path) for mid-collect changes
+        self.allow_writes = False
+        self.posts = []          # (path, body) of every write attempt
+        self.post_plan = []      # per write: "ok" | "reject" | "ratelimit" | "lost" | "landed"
+        self._next_id = 10_000_000
 
     # helpers to build state -------------------------------------------------
     def add_review(self, rid, user_id, body="", state="COMMENTED", commit=HEAD, user_type="User"):
@@ -135,9 +139,41 @@ class FakeGitHub:
         self.tags[tag] = json.dumps(payload)
 
     # runner -----------------------------------------------------------------
+    def _write(self, args, stdin):
+        if not self.allow_writes:
+            raise AssertionError(f"unexpected write: {args}")
+        method = args[args.index("-X") + 1]
+        path = next(a for a in args if a.startswith("repos/"))
+        body = json.loads(stdin or b"{}")
+        self.posts.append((method, path, body))
+        plan = self.post_plan.pop(0) if self.post_plan else "ok"
+        if plan == "reject":
+            raise _gh.GhError(422, "Validation Failed")
+        if plan == "ratelimit":
+            raise _gh.GhError(403, "API rate limit exceeded")
+        if plan == "lost":
+            raise _gh.AmbiguousError("timeout")
+        self._next_id += 1
+        cid = self._next_id
+        user = {"id": self.user_id, "login": "iam-dev"}
+        m = _re.match(rf"repos/{_re.escape(REPO)}/pulls/7/comments/(\d+)/replies$", path)
+        if method == "POST" and m:
+            root = next(c for c in self.comments if c["id"] == int(m.group(1)))
+            c = {**root, "id": cid, "user": user, "in_reply_to_id": root["id"], "body": body["body"],
+                 "pull_request_review_id": cid + 1, "updated_at": "2026-12-09T01:00:00Z"}
+            self.comments.append(c)
+        elif method == "POST" and path == f"repos/{REPO}/issues/7/comments":
+            c = {"id": cid, "user": user, "body": body["body"], "updated_at": "2026-12-09T01:00:00Z"}
+            self.issue_comments.append(c)
+        else:
+            raise AssertionError(f"write not allowed by the publisher contract: {method} {path}")
+        if plan == "landed":
+            raise _gh.AmbiguousError("timeout after the write landed")
+        return json.dumps(c).encode()
+
     def __call__(self, args, stdin=None) -> bytes:
         if "-X" in args:
-            raise AssertionError(f"zone A must not write: {args}")
+            return self._write(args, stdin)
         path = args[-1]
         self.calls.append(path)
         if self.on_call:
@@ -158,6 +194,12 @@ class FakeGitHub:
             return json.dumps({"merge_base_commit": {"sha": self.merge_base}}).encode()
         if p == f"repos/{REPO}/pulls/7/reviews":
             return paged(self.reviews)
+        m = _re.match(rf"repos/{_re.escape(REPO)}/pulls/comments/(\d+)$", p)
+        if m:
+            c = next((c for c in self.comments if c["id"] == int(m.group(1))), None)
+            if c is None:
+                raise _gh.GhError(404, "Not Found")
+            return json.dumps(c).encode()
         if p == f"repos/{REPO}/pulls/7/comments":
             return paged(self.comments)
         if p == f"repos/{REPO}/issues/7/comments":
