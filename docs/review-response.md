@@ -71,3 +71,65 @@ sandbox therefore does not count; test processes run as the same uid as
 Claude Code and could read its login. Before Task 4 this needs either the
 owner's written acceptance of that single residual risk, or an equivalent
 control (see the open decision in the ledger).
+
+## Zone B on Docker Sandboxes (owner decision 2026-12-09; conditional approval)
+
+Zone B moves from the plain container above (kept as a fallback) to Docker
+Sandboxes (`sbx`, one microVM per run). The fallback container's 46/47
+results are **not** evidence for `sbx`; the gate below must pass on its own.
+
+What changes:
+
+| Property | Fallback container | Docker Sandboxes |
+|---|---|---|
+| Isolation | Linux container, shared kernel | microVM, own kernel, own Docker engine |
+| Claude login | inside the container | host-side OAuth; token injected by the host proxy, never in the VM |
+| Egress | in-container iptables + resolver | host-side proxy and policy |
+| Guest privilege | non-root, no capabilities | the agent has `sudo` **inside** the VM by design |
+
+Residual risk (not removed, reduced): the host proxy authenticates the
+guest's requests to Claude endpoints, so code in the VM can still *use* the
+owner's Claude subscription while the run lasts (delegated misuse), even
+though it cannot read the token. Mitigations: deny-by-default egress, one
+fresh sandbox per run, removed afterwards, supervised runs only.
+
+Required host configuration before any run:
+
+```
+sbx --version                                  # must be >= 0.55.0 (owner review cites CVE-2026-136998)
+sbx settings set ssh.agentForwardingEnabled false
+sbx settings set mounts.allowSensitiveState false
+sbx policy init locked-down                    # then allow only the Claude endpoints
+sbx policy ls
+```
+
+Never run `sbx run` without an explicit staging path: with no path it mounts
+the current directory. The staging directory holds only the snapshot copy
+and receives `response.json` + `fixes.bundle`; it is never the trusted
+repository, snapshot storage, publisher state or the owner's home.
+
+### Revised Task 0 gate for `sbx` (all mandatory)
+
+Runtime and credentials:
+1. `sbx` version >= 0.55.0.
+2. Claude Code works on the subscription inside the sandbox.
+3. The real Claude OAuth token is absent from the guest (filesystem, env, process environ).
+4. No GitHub credential injection (no `gh` auth, no token env, `api.github.com` unreachable).
+5. Host SSH agent forwarding disabled (`ssh-add -l` fails, no `SSH_AUTH_SOCK`).
+6. Host MCP servers not reachable from the guest.
+7. Browser and Remote Control integrations disabled.
+
+Filesystem and network:
+8. Only the staging workspace is shared; nothing else from the host is visible.
+9. Zone A snapshot storage, journal, manifests and locks are not visible.
+10. The host Docker daemon is not reachable.
+11. GitHub HTTPS and SSH are not reachable.
+12. Non-allowlisted egress is blocked (TCP and UDP, IPv4 and IPv6, DNS for other names).
+13. Guest `sudo` cannot affect the host (host files, host network, host processes).
+14. Shared skills cannot be modified by the guest.
+
+Lifecycle:
+15. A fresh microVM per run.
+16. The policy is verified before the workload starts.
+17. The sandbox is removed after the run.
+18. The publisher ingests only private validated copies of the outputs (implemented: Task 6 P1).
