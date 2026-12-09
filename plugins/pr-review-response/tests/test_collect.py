@@ -247,3 +247,15 @@ def test_review_class_requires_record_commit_match():
     assert provenance.review_class(rv, respond_cfg(), {1: rec}) == "pr-security-review"
     assert provenance.review_class(rv, respond_cfg(), {1: {**rec, "head_sha": sha("x")}}) == "unverified"
     assert provenance.review_class(rv, respond_cfg(), {1: {**rec, "k": 2}}) == "unverified"
+
+
+def test_review_round_definition():
+    import snapshot as s
+    assert s.is_review_round({"body": "Looks clean, no issues."}, root_comments=0)
+    assert s.is_review_round({"body": ""}, root_comments=2)
+    assert not s.is_review_round({"body": "  "}, root_comments=0)  # reply container
+
+
+def test_clean_codex_review_round_counts_toward_cap(fx_codex_thread):
+    fx_codex_thread.add_review(9050, CODEX_ID, "Codex Review: Didn't find any major issues.", user_type="Bot")
+    assert collect(fx_codex_thread)["snapshot"]["cap"] == {"codex": 2}

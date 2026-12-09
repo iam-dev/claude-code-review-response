@@ -53,6 +53,16 @@ def feedback(repo: str, pr: int, runner) -> dict:
             "issue_comments": gh.paged(f"repos/{repo}/issues/{pr}/comments", runner)}
 
 
+def is_review_round(rv: dict, root_comments: int) -> bool:
+    """A submitted review round: it has a non-empty body or at least one root
+    (non-reply) inline comment. GitHub wraps every inline *reply* in its own
+    review object with an empty body and no root comments; those containers
+    are conversation, not rounds, and never count toward the cap. Clean
+    rounds (body only) count. pr-security-review rounds come from validated
+    ledger records instead."""
+    return bool((rv.get("body") or "").strip()) or root_comments > 0
+
+
 def _uid(o):
     return (o.get("user") or {}).get("id")
 
@@ -76,7 +86,7 @@ def normalise(fb: dict, cfg: dict, sec_records: List[dict], hist: dict) -> dict:
         cls = rclass[rid]
         if cls in prov.NON_ACTIONABLE or cls in ("owner", prov.SECURITY_AGENT):
             continue
-        if (rv.get("body") or "").strip() or roots_by_review.get(rid):
+        if is_review_round(rv, roots_by_review.get(rid, 0)):
             counted.setdefault(cls, []).append(rv)
     cap = {agent: len(rvs) for agent, rvs in counted.items()}
     if sec_records:
