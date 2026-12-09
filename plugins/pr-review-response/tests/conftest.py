@@ -47,3 +47,182 @@ def tmp_repo(tmp_path, monkeypatch):
     git(repo, "init", "-q")
     commit(repo, {"app.py": "print('hi')\n"}, "base")
     return repo
+
+
+# ---------------------------------------------------------------- fake GitHub
+import hashlib
+import json
+import re as _re
+from urllib.parse import urlparse, parse_qs
+
+import gh as _gh
+
+REPO = "iam-dev/pilot"
+OWNER_ID = 30754770          # PR author, publisher
+CODEX_ID = 199175422
+UNLISTED_ID = 555
+
+
+def sha(n) -> str:
+    return hashlib.sha1(str(n).encode()).hexdigest()
+
+
+HEAD, BASE, MBASE = sha("head"), sha("base"), sha("mbase")
+
+
+def respond_cfg(**over):
+    r = {"authors": [OWNER_ID], "publisher_id": OWNER_ID,
+         "reviewers": [{"id": CODEX_ID, "agent": "codex", "review_body": "ignore"}],
+         "test_cmd": ["pytest", "-q"], "test_timeout_s": 600, "max_files": 20,
+         "max_changed_lines": 400}
+    r.update(over)
+    return r
+
+
+@pytest.fixture
+def allowlist(tmp_path, monkeypatch):
+    def write(entry=None, **respond_over):
+        p = tmp_path / "allowlist.json"
+        e = entry if entry is not None else {"forks": False, "respond": respond_cfg(**respond_over)}
+        p.write_text(json.dumps({"repos": {REPO: e}}))
+        monkeypatch.setenv("PR_SECURITY_REVIEW_ALLOWLIST", str(p))
+        return p
+    write()
+    return write
+
+
+class FakeGitHub:
+    """In-memory double for the GET calls zone A makes (writes are refused)."""
+
+    def __init__(self):
+        self.calls = []
+        self.user_id = OWNER_ID
+        self.pr = {"number": 7, "state": "open", "user": {"id": OWNER_ID, "login": "iam-dev"},
+                   "head": {"sha": HEAD, "ref": "feat/x", "repo": {"full_name": REPO}},
+                   "base": {"sha": BASE, "ref": "main", "repo": {"full_name": REPO}}}
+        self.merge_base = MBASE
+        self.reviews = []
+        self.comments = []
+        self.issue_comments = []
+        self.refs = {}       # ref name -> tag sha
+        self.tags = {}       # tag sha -> message
+        self.on_call = None  # hook(path) for mid-collect changes
+
+    # helpers to build state -------------------------------------------------
+    def add_review(self, rid, user_id, body="", state="COMMENTED", commit=HEAD, user_type="User"):
+        rv = {"id": rid, "user": {"id": user_id, "login": f"u{user_id}", "type": user_type},
+              "body": body, "state": state, "commit_id": commit, "submitted_at": "2026-12-09T00:00:00Z"}
+        self.reviews.append(rv)
+        return rv
+
+    def add_comment(self, cid, user_id, review_id, body, path="app.py", line=10, in_reply_to=None,
+                    original_line=None, commit=HEAD, updated="2026-12-09T00:00:00Z"):
+        c = {"id": cid, "user": {"id": user_id, "login": f"u{user_id}"}, "pull_request_review_id": review_id,
+             "in_reply_to_id": in_reply_to, "path": path, "line": line,
+             "original_line": original_line if original_line is not None else line,
+             "commit_id": commit, "original_commit_id": commit, "body": body, "updated_at": updated}
+        self.comments.append(c)
+        return c
+
+    def add_issue_comment(self, cid, user_id, body, updated="2026-12-09T00:00:00Z"):
+        c = {"id": cid, "user": {"id": user_id, "login": f"u{user_id}"}, "body": body, "updated_at": updated}
+        self.issue_comments.append(c)
+        return c
+
+    def add_record(self, k, payload):
+        tag = sha(f"tag{k}")
+        self.refs[f"refs/pr-security-review/pr-7/record-{k}"] = tag
+        self.tags[tag] = json.dumps(payload)
+
+    # runner -----------------------------------------------------------------
+    def __call__(self, args, stdin=None) -> bytes:
+        if "-X" in args:
+            raise AssertionError(f"zone A must not write: {args}")
+        path = args[-1]
+        self.calls.append(path)
+        if self.on_call:
+            self.on_call(path)
+        u = urlparse(path)
+        q = parse_qs(u.query)
+        p = u.path
+        page = int(q.get("page", ["1"])[0])
+        per = int(q.get("per_page", ["100"])[0])
+
+        def paged(items):
+            return json.dumps(items[(page - 1) * per: page * per]).encode()
+        if p == "user":
+            return json.dumps({"id": self.user_id, "login": "iam-dev"}).encode()
+        if p == f"repos/{REPO}/pulls/7":
+            return json.dumps(self.pr).encode()
+        if p.startswith(f"repos/{REPO}/compare/"):
+            return json.dumps({"merge_base_commit": {"sha": self.merge_base}}).encode()
+        if p == f"repos/{REPO}/pulls/7/reviews":
+            return paged(self.reviews)
+        if p == f"repos/{REPO}/pulls/7/comments":
+            return paged(self.comments)
+        if p == f"repos/{REPO}/issues/7/comments":
+            return paged(self.issue_comments)
+        if p.startswith(f"repos/{REPO}/git/matching-refs/"):
+            pre = "refs/" + p.split("/git/matching-refs/", 1)[1]
+            return json.dumps([{"ref": r, "object": {"sha": s, "type": "tag"}}
+                               for r, s in sorted(self.refs.items()) if r.startswith(pre)]).encode()
+        m = _re.match(rf"repos/{_re.escape(REPO)}/git/tags/([0-9a-f]+)$", p)
+        if m and m.group(1) in self.tags:
+            return json.dumps({"message": self.tags[m.group(1)]}).encode()
+        raise _gh.GhError(404, f"fake: no route {path}")
+
+
+@pytest.fixture
+def fake_gh():
+    return FakeGitHub()
+
+
+SEC_RUN = "7b9f2cc4458a4d3ba4080ba938b1c673"
+
+
+def security_review(fake, rid=6256363573, k=1, body_extra="", commit=HEAD, record=True):
+    """A pr-security-review review shaped like the Task 0 fixture."""
+    fx = json.loads((FIXTURES / "security_review_pr3.json").read_text())
+    body = fx["review"]["body"].replace("### Security review 1/5", f"### Security review {k}/5")
+    body = body.replace(f"run={SEC_RUN} k=1", f"run={SEC_RUN[:-1]}{k} k={k}")
+    if body_extra:
+        body = body.replace("\n\n<!-- pr-security-review", body_extra + "\n\n<!-- pr-security-review")
+    fake.add_review(rid, OWNER_ID, body, commit=commit)
+    c = fx["comments"][0]
+    fake.add_comment(4853423966 + k, OWNER_ID, rid, c["body"], path=c["path"], line=c["line"], commit=commit)
+    if record:
+        fake.add_record(k, {"run_id": SEC_RUN[:-1] + str(k), "digest": "d", "review_id": rid,
+                            "head_sha": commit, "merge_base_sha": MBASE, "k": k})
+    return rid
+
+
+@pytest.fixture
+def fx_security_review(fake_gh, allowlist):
+    security_review(fake_gh)
+    return fake_gh
+
+
+@pytest.fixture
+def fx_codex_thread(fake_gh, allowlist):
+    fx = json.loads((FIXTURES / "codex_thread.json").read_text())
+    rv = fx["review"]
+    fake_gh.add_review(rv["id"], CODEX_ID, rv["body"], user_type="Bot")
+    for c in fx["comments"]:
+        fake_gh.add_comment(c["id"], c["user"]["id"], c["pull_request_review_id"], c["body"],
+                            path=c["path"], line=c["line"], in_reply_to=c["in_reply_to_id"])
+    return fake_gh
+
+
+@pytest.fixture
+def journal(tmp_path, monkeypatch):
+    monkeypatch.setenv("PRR_STATE_DIR", str(tmp_path / "state"))
+    import journal as j
+    return j
+
+
+@pytest.fixture(autouse=True)
+def _private_state(tmp_path, monkeypatch):
+    """Never touch the owner's real state, mirrors or allowlist."""
+    monkeypatch.setenv("PRR_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("PRR_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("PR_SECURITY_REVIEW_ALLOWLIST", str(tmp_path / "no-allowlist.json"))

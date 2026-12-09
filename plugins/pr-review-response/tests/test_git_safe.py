@@ -183,3 +183,15 @@ def test_remote_head_uses_literal_github_url(monkeypatch):
     monkeypatch.setattr(git_safe, "run", fake)
     assert git_safe.remote_head("o/r", "feat") == "abc123"
     assert seen["args"] == ["ls-remote", "https://github.com/o/r.git", "refs/heads/feat"]
+
+
+def test_bundle_commits_from_mirror_is_self_contained(tmp_repo, tmp_path):
+    base, tip = _branch(tmp_repo)
+    m = git_safe.local_mirror_for_tests(tmp_repo, tmp_path / "m.git")
+    out = tmp_path / "source.bundle"
+    meta = git_safe.bundle_commits(m, "run1", {"head": tip, "merge-base": base}, out)
+    assert len(meta["sha256"]) == 64
+    info = git_safe.bundle_info(out)
+    assert info["prerequisites"] == []
+    assert sorted(r for _, r in info["refs"]) == ["refs/snapshot/head", "refs/snapshot/merge-base"]
+    assert "refs/snapshot/" not in git(m, "for-each-ref")

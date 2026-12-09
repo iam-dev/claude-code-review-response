@@ -18,6 +18,7 @@ staging repo and raises InvalidBundle.
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
 import os
@@ -161,15 +162,22 @@ def check_repo(path: Path, repo: str) -> None:
         raise UnsafeGit(f"origin is {origin!r}, expected {github_url(repo)!r}")
 
 
+@contextlib.contextmanager
+def mirror_lock(mirror_path: Path):
+    locks = private_dir(state_dir() / "locks")
+    with open(locks / f"{mirror_path.name}.mirror.lock", "a") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        yield
+
+
 def mirror(repo: str, *, url: Optional[str] = None, proxy: Optional[str] = None,
            allow_file_protocol: bool = False) -> Path:
     """Fetch the per-repo mirror under its own lock; returns its path."""
+    github_url(repo)
     owner, name = repo.split("/", 1)
     root = private_dir(data_dir() / "mirrors")
     path = root / f"{owner}__{name}.git"
-    locks = private_dir(state_dir() / "locks")
-    with open(locks / f"{owner}__{name}.mirror.lock", "a") as lf:
-        fcntl.flock(lf, fcntl.LOCK_EX)
+    with mirror_lock(path):
         src = url or github_url(repo)
         if not path.exists():
             run(["init", "-q", "--bare", str(path)])
@@ -259,9 +267,23 @@ def export_bundle(repo: Path, base: str, tip: str, out: Path, run_id: Optional[s
     return {"sha256": sha256_file(out), "prerequisite": base, "tip": tip, "commits": commits}
 
 
-def full_bundle(repo: Path, refs: List[str], out: Path) -> dict:
-    """Self-contained bundle of the given refs (zone A source.bundle)."""
-    run(["bundle", "create", "-q", str(out), *refs], cwd=repo)
+def bundle_commits(mirror_path: Path, run_id: str, shas: dict, out: Path) -> dict:
+    """Self-contained bundle (zone A source.bundle) of the given commits, as
+    refs/snapshot/<name>. Temporary refs live only under the mirror lock."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id):
+        raise UnsafeGit("bad run_id")
+    with mirror_lock(mirror_path):
+        tmp = {}
+        try:
+            for name, sha in shas.items():
+                if not re.fullmatch(r"[a-z-]{1,32}", name) or not SHA_RE.fullmatch(sha):
+                    raise UnsafeGit(f"bad snapshot ref {name}={sha}")
+                tmp[name] = f"refs/snapshot/{name}"
+                run(["update-ref", tmp[name], sha], cwd=mirror_path)
+            run(["bundle", "create", "-q", str(out), *tmp.values()], cwd=mirror_path)
+        finally:
+            for ref in tmp.values():
+                run(["update-ref", "-d", ref], cwd=mirror_path, check=False)
     return {"sha256": sha256_file(out)}
 
 
