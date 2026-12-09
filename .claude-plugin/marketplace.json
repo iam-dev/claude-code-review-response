@@ -1,0 +1,15 @@
+{
+  "name": "iam-dev-review-response",
+  "owner": {
+    "name": "iam-dev"
+  },
+  "metadata": {
+    "description": "Supervised PR review response plugin (keyless, subscription-only)"
+  },
+  "plugins": [
+    {
+      "name": "pr-review-response",
+      "source": "./plugins/pr-review-response"
+    }
+  ]
+}
