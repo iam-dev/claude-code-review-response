@@ -140,3 +140,12 @@ def test_receiving_md_has_mit_attribution():
     text = (PLUGIN / "skills/pr-review-response/references/receiving.md").read_text()
     assert "obra/superpowers" in text and "MIT" in text and "Jesse Vincent" in text
     assert "Permission is hereby granted" in text
+
+
+def test_fix_verifier_is_read_only():
+    fm = frontmatter(PLUGIN / "agents/fix-verifier.md")
+    assert [t.strip() for t in fm["tools"].split(",")] == ["Read", "Grep", "Glob", "Write"]
+    text = (PLUGIN / "skills/pr-review-response/references/verify.md").read_text()
+    for key in ("addresses_item", "unrelated_paths", "weakens_security", "weakens_tests", "adds_dependency",
+                "still_addressed"):
+        assert key in text

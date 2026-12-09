@@ -228,6 +228,8 @@ def test_snapshot_files_written(fx_security_review):
     assert "command_injection" in (d / "items" / f"{iid}.md").read_text()
     assert (d / "source.bundle").exists() and oct(d.stat().st_mode & 0o777) == "0o700"
     assert len(snap["feedback_digest"]) == 64
+    assert snap["limits"] == {"max_files": 20, "max_changed_lines": 400, "test_cmd": ["pytest", "-q"],
+                              "test_timeout_s": 600}
 
 
 def test_security_review_on_other_commit_than_record_unverified(fake_gh, allowlist):

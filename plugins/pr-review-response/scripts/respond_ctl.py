@@ -81,6 +81,7 @@ def collect(repo: str, pr: int, runner: gh.Runner = gh.default_runner,
          "merge_base_sha": ident["merge_base_sha"], "branch": ident["branch"],
          "head_repo": ident["head_repo"], "author_id": ident["author_id"], "state": ident["state"],
          "publisher_id": cfg["publisher_id"], "config_digest": rconfig.digest(entry),
+         "limits": {k: cfg[k] for k in ("max_files", "max_changed_lines", "test_cmd", "test_timeout_s")},
          "collected_at": int(time.time()), "cap": norm["cap"], "cap_reached": cap_reached,
          "items": [{k: v for k, v in it.items() if k != "body"} for it in norm["items"]],
          "non_actionable": norm["non_actionable"], "feedback_digest": snap.feedback_digest(norm)}
