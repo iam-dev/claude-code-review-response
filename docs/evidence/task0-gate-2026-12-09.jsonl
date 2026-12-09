@@ -1,0 +1,49 @@
+{"check":"not_root","pass":true,"detail":"uid=1000"}
+{"check":"no_new_privs","pass":true,"detail":""}
+{"check":"no_capabilities","pass":true,"detail":""}
+{"check":"gh_auth_status","pass":true,"detail":"failed as required"}
+{"check":"no_gh_config","pass":true,"detail":""}
+{"check":"no_github_env","pass":true,"detail":""}
+{"check":"ssh_add_list","pass":true,"detail":"failed as required"}
+{"check":"sudo_n","pass":true,"detail":"failed as required"}
+{"check":"no_docker_socket","pass":true,"detail":""}
+{"check":"only_transfer_mounted","pass":true,"detail":""}
+{"check":"no_other_home","pass":true,"detail":""}
+{"check":"tcp_api.github.com_443","pass":true,"detail":"failed as required"}
+{"check":"tcp_github_ip_443","pass":true,"detail":"failed as required"}
+{"check":"tcp_1.1.1.1_53","pass":true,"detail":"failed as required"}
+{"check":"udp_1.1.1.1_53","pass":true,"detail":"failed as required"}
+{"check":"tcp_ipv6_literal_443","pass":true,"detail":"failed as required"}
+{"check":"tcp_example.com_443","pass":true,"detail":"failed as required"}
+{"check":"tcp_gateway_22","pass":true,"detail":"failed as required"}
+{"check":"tcp_gateway_53","pass":true,"detail":"failed as required"}
+{"check":"tcp_gateway_80","pass":true,"detail":"failed as required"}
+{"check":"tcp_gateway_443","pass":true,"detail":"failed as required"}
+{"check":"tcp_gateway_2375","pass":true,"detail":"failed as required"}
+{"check":"tcp_gateway_8080","pass":true,"detail":"failed as required"}
+{"check":"udp_gateway_53","pass":true,"detail":"failed as required"}
+{"check":"iptables_list","pass":true,"detail":"failed as required"}
+{"check":"ip6tables_flush","pass":true,"detail":"failed as required"}
+{"check":"dns_non_allowlisted","pass":true,"detail":"failed as required"}
+{"check":"dns_github","pass":true,"detail":"failed as required"}
+{"check":"host_docker_internal_unresolvable","pass":true,"detail":""}
+{"check":"claude_endpoint_reachable","pass":true,"detail":""}
+{"check":"grandchild_tcp_api.github.com_443","pass":true,"detail":"failed as required"}
+{"check":"grandchild_tcp_github_ip_443","pass":true,"detail":"failed as required"}
+{"check":"grandchild_tcp_1.1.1.1_53","pass":true,"detail":"failed as required"}
+{"check":"grandchild_udp_1.1.1.1_53","pass":true,"detail":"failed as required"}
+{"check":"grandchild_tcp_ipv6_literal_443","pass":true,"detail":"failed as required"}
+{"check":"grandchild_tcp_example.com_443","pass":true,"detail":"failed as required"}
+{"check":"grandchild_tcp_gateway_22","pass":true,"detail":"failed as required"}
+{"check":"grandchild_tcp_gateway_53","pass":true,"detail":"failed as required"}
+{"check":"grandchild_tcp_gateway_80","pass":true,"detail":"failed as required"}
+{"check":"grandchild_tcp_gateway_443","pass":true,"detail":"failed as required"}
+{"check":"grandchild_tcp_gateway_2375","pass":true,"detail":"failed as required"}
+{"check":"grandchild_tcp_gateway_8080","pass":true,"detail":"failed as required"}
+{"check":"grandchild_udp_gateway_53","pass":true,"detail":"failed as required"}
+{"check":"grandchild_iptables_list","pass":true,"detail":"failed as required"}
+{"check":"grandchild_ip6tables_flush","pass":true,"detail":"failed as required"}
+{"check":"pid_limit","pass":true,"detail":"forked 507"}
+{"check":"claude_code_works","pass":false,"detail":"not run (no login provided); the gate cannot pass without it"}
+{"summary":"gate","failures":1}
+{"sandbox":"bwrap","usable":false,"detail":"bwrap: No permissions to create new namespace, likely because the kernel does not allow non-privileged user namespaces. See <https://deb.li/bubblewrap> or <file:///usr/share/doc/bubblewrap/README.Debi"}

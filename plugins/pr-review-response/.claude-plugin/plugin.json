@@ -1,0 +1,6 @@
+{
+  "name": "pr-review-response",
+  "version": "0.1.0",
+  "description": "Receive PR reviews: verify, fix or push back, supervised publish",
+  "author": {"name": "iam-dev"}
+}
