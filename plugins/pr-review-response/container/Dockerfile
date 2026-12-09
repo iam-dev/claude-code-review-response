@@ -23,7 +23,8 @@ RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache
 # the base image's `node` user is removed.
 RUN userdel -r node 2>/dev/null || true \
     && useradd -m -u ${WORKLOAD_UID} -s /bin/bash claude \
-    && useradd -r -s /usr/sbin/nologin -M dnsresolv
+    && useradd -r -s /usr/sbin/nologin -M dnsresolv \
+    && install -d -o claude -g claude -m 0700 /home/claude/.claude
 
 # Trusted dependency set, installed at build time from the PR's merge-base
 # manifests (copied into deps/ by run.sh), then frozen: the workload cannot

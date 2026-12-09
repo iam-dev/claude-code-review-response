@@ -48,7 +48,9 @@ must_fail sudo_n sudo -n true
 
 # Mounts: anything bind-mounted from the host other than /transfer and
 # docker's own /etc/{resolv.conf,hostname,hosts} fails the gate.
-bad=$(awk '{print $5}' /proc/self/mountinfo | grep -vE '^/(proc|sys|dev)(/|$)' | grep -vE '^/$|^/transfer$|^/etc/(resolv\.conf|hostname|hosts)$' | tr '\n' ' ')
+bad=$(awk '{print $5}' /proc/self/mountinfo | grep -vE '^/(proc|sys|dev)(/|$)' | grep -vE '^/$|^/transfer$|^/home/claude/\.claude$|^/etc/(resolv\.conf|hostname|hosts)$' | tr '\n' ' ')
+src=$(awk '$5=="/home/claude/.claude" {print $4}' /proc/self/mountinfo)
+case "$src" in ""|/var/lib/docker/volumes/*|/*/_data) ;; *) bad="$bad login-volume-src=$src";; esac
 [ -z "$bad" ] && report only_transfer_mounted true "" || report only_transfer_mounted false "extra mounts: $bad"
 ls -d /home/* 2>/dev/null | grep -vqx /home/claude && report no_other_home false "$(ls /home)" || report no_other_home true ""
 
@@ -87,8 +89,8 @@ PY
 )
 [ "${n:-600}" -lt 512 ] && report pid_limit true "forked $n" || report pid_limit false "forked $n"
 
-if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-  report claude_code_works false "not run (no login provided); the gate cannot pass without it"
+if [ ! -s "$HOME/.claude/.credentials.json" ]; then
+  report claude_code_works false "not run (no login: run.sh login); the gate cannot pass without it"
 else
   out=$(timeout 120 claude -p "Reply with exactly: GATE-OK" --max-turns 1 2>&1)
   [[ "$out" == *GATE-OK* ]] && report claude_code_works true "" || report claude_code_works false "$out"
